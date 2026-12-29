@@ -3,6 +3,7 @@ package render
 import (
 	"context"
 	"testing"
+	"time"
 
 	"github.com/mowshon/moviego/v2/clip"
 	"github.com/mowshon/moviego/v2/internal/genmedia"
@@ -174,6 +175,104 @@ func TestReverseProviderClampsPastEndEOF(t *testing.T) {
 			t.Fatalf("past-end frame %d (window %d) should clamp to last real frame %d", n, window, n-1)
 		}
 		prov.close()
+	}
+}
+
+// overcountSource wraps a file source with a longer declared duration, the way
+// a container whose audio track runs past the video end reports more frames
+// than the video stream actually decodes.
+type overcountSource struct {
+	video.FileSource
+	dur clip.Time
+}
+
+func (s overcountSource) Duration() clip.Time { return s.dur }
+
+// TestReverseProviderReanchorsWindowPastEnd verifies that a duration overcount
+// larger than the decode window does not lose the reverse walk. The first
+// requested index (FrameCount-1) and its window start both lie past the last
+// real frame; the provider must record the EOF bound, re-anchor the window to
+// the real tail, and serve the last real frame followed by the earlier real
+// frames in descending order. The window start stays inside the decoder's skip
+// threshold, exercising the skip-seek EOF path.
+func TestReverseProviderReanchorsWindowPastEnd(t *testing.T) {
+	s := openSource(t)
+	const n = 10 // real frames 0..9 at 10fps
+	const window = 4
+
+	dur := 3 * time.Second // 30 frames: overcounts by 20 > window
+	src := overcountSource{FileSource: s, dur: dur}
+	total := video.FrameCount(s.SourceRate(), dur)
+	if total-n <= window {
+		t.Fatalf("fixture overcount = %d frames, want > window %d", total-n, window)
+	}
+
+	prov, err := newReverseProviderWindow(context.Background(), []video.FileSource{src}, window)
+	if err != nil {
+		t.Fatalf("provider: %v", err)
+	}
+	defer prov.close()
+
+	size := s.SourceSize()
+	dst := clip.NewFrame(size.W, size.H, clip.RGB24)
+	for idx := total - 1; idx >= 0; idx-- {
+		if err := prov.SourceFrameInto(context.Background(), s.SourceKey(), idx, dst); err != nil {
+			t.Fatalf("frame %d: %v", idx, err)
+		}
+		wantIdx := idx
+		if wantIdx >= n {
+			wantIdx = n - 1
+		}
+		if want := referenceFrame(t, s, wantIdx); !equalBytes(dst.Pix, want) {
+			t.Fatalf("frame %d differs from reference decode of %d", idx, wantIdx)
+		}
+	}
+	r := prov.sources[s.SourceKey()]
+	if !r.eof || r.eofIdx != n {
+		t.Errorf("eof = %v eofIdx = %d, want true/%d", r.eof, r.eofIdx, n)
+	}
+}
+
+// TestReverseProviderRestartPathReanchorsPastEnd is the same overcount scenario
+// on the restart-seek path: the first requested index is more than the skip
+// threshold past the decoder's position, so the seek restarts FFmpeg at a
+// window that still decodes nothing and the window must slide back until it
+// holds real frames.
+func TestReverseProviderRestartPathReanchorsPastEnd(t *testing.T) {
+	s := openSource(t)
+	const n = 10 // real frames 0..9 at 10fps
+	const window = 20
+
+	dur := 12100 * time.Millisecond // 121 frames: first request 120 is >100 beyond pos 0
+	src := overcountSource{FileSource: s, dur: dur}
+	total := video.FrameCount(s.SourceRate(), dur)
+	if total-1-window+1 <= 100 {
+		t.Fatalf("fixture window start = %d, want > restart threshold 100", total-window)
+	}
+
+	prov, err := newReverseProviderWindow(context.Background(), []video.FileSource{src}, window)
+	if err != nil {
+		t.Fatalf("provider: %v", err)
+	}
+	defer prov.close()
+
+	size := s.SourceSize()
+	dst := clip.NewFrame(size.W, size.H, clip.RGB24)
+	for idx := total - 1; idx >= 0; idx-- {
+		if err := prov.SourceFrameInto(context.Background(), s.SourceKey(), idx, dst); err != nil {
+			t.Fatalf("frame %d: %v", idx, err)
+		}
+		wantIdx := idx
+		if wantIdx >= n {
+			wantIdx = n - 1
+		}
+		if want := referenceFrame(t, s, wantIdx); !equalBytes(dst.Pix, want) {
+			t.Fatalf("frame %d differs from reference decode of %d", idx, wantIdx)
+		}
+	}
+	r := prov.sources[s.SourceKey()]
+	if !r.eof || r.eofIdx != n {
+		t.Errorf("eof = %v eofIdx = %d, want true/%d", r.eof, r.eofIdx, n)
 	}
 }
 

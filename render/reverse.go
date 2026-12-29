@@ -249,37 +249,62 @@ func (r *reverseReader) prefillFull() error {
 // reload discards the window and decodes a fresh one of up to max frames ending
 // at idx, in a single forward pass from its start. A clean EOF before idx means
 // idx is past the real end: the frames decoded so far are kept and the last is
-// served. Any other error releases the partial window before returning.
+// served. When the probed duration overcounts the real frames by more than the
+// window, the whole window starts past the end; reload then records the EOF
+// bound and re-anchors the window to end at the last real frame, sliding back a
+// window at a time until it holds real frames. clip.ErrEOF is returned only when
+// no frames exist at or before idx. Any other error releases the partial window
+// before returning.
 func (r *reverseReader) reload(idx int, dst *clip.Frame) error {
-	r.reloads++
-	r.releaseWindow()
-	newStart := idx - r.max + 1
-	if newStart < 0 {
-		newStart = 0
-	}
-	r.start = newStart
-	if err := r.dec.SeekToFrame(newStart); err != nil {
-		return err
-	}
-	for i := newStart; i <= idx; i++ {
-		f, err := r.readFrame()
-		if errors.Is(err, clip.ErrEOF) {
-			// idx is past a clean end of stream; serve the last real frame below.
-			r.markEOF(i)
-			break
+	for {
+		r.reloads++
+		r.releaseWindow()
+		newStart := idx - r.max + 1
+		if newStart < 0 {
+			newStart = 0
 		}
-		if err != nil {
-			r.releaseWindow() // release frames decoded so far in this pass
-			return err
+		r.start = newStart
+		if err := r.dec.SeekToFrame(newStart); err != nil {
+			if !errors.Is(err, clip.ErrEOF) {
+				return err
+			}
+			// The seek skipped past the real end: the decoder now sits at the
+			// real frame count, which bounds the source's true extent.
+			r.markEOF(r.dec.Pos())
+		} else {
+			for i := newStart; i <= idx; i++ {
+				f, err := r.readFrame()
+				if errors.Is(err, clip.ErrEOF) {
+					// idx is past a clean end of stream; serve the last real frame below.
+					r.markEOF(i)
+					break
+				}
+				if err != nil {
+					r.releaseWindow() // release frames decoded so far in this pass
+					return err
+				}
+				r.window = append(r.window, f)
+			}
 		}
-		r.window = append(r.window, f)
+		if len(r.window) > 0 {
+			copy(dst.Pix, r.window[len(r.window)-1].Pix)
+			return nil
+		}
+		// The whole window lies past the end of the stream. Re-anchor the next
+		// pass to end at the last known real frame — or slide back one window
+		// when the end is only bounded — until a window holds real frames.
+		if r.eofIdx == 0 {
+			return clip.ErrEOF
+		}
+		next := r.eofIdx - 1
+		if next >= idx {
+			next = newStart - 1
+		}
+		if next < 0 {
+			return clip.ErrEOF
+		}
+		idx = next
 	}
-	if len(r.window) == 0 {
-		// The whole window lies past the end of the stream.
-		return clip.ErrEOF
-	}
-	copy(dst.Pix, r.window[len(r.window)-1].Pix)
-	return nil
 }
 
 // readFrame decodes the frame at the decoder's current position into a pooled
