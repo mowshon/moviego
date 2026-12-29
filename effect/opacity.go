@@ -114,10 +114,11 @@ func (n *opacityNode) MaskInto(ctx context.Context, t clip.Time, dst *clip.Frame
 
 func (n *opacityNode) Close() error { return nil }
 
-// opacity is the keyframed alpha at t, clamped to [0, 1].
+// opacity is the keyframed alpha at t, clamped to [0, 1]. A non-finite value is
+// treated as fully transparent.
 func (n *opacityNode) opacity(t clip.Time) float64 {
 	v := n.track.Eval(t)
-	if v < 0 {
+	if !(v >= 0) { // negated so NaN also clamps to 0
 		return 0
 	}
 	if v > 1 {

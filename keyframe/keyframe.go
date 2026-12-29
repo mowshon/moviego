@@ -7,6 +7,7 @@
 package keyframe
 
 import (
+	"math"
 	"sort"
 
 	"github.com/mowshon/moviego/v2/clip"
@@ -28,14 +29,24 @@ type Track struct {
 
 // New builds a Track from keys and an easing curve. The keys are copied and
 // sorted by time, so the caller's slice is neither retained nor required to be
-// pre-sorted. A nil curve defaults to ease.Linear.
+// pre-sorted. Keys sharing a timestamp are collapsed to the last one (the same
+// rule interior ties already follow), so Eval has no jump at a duplicate start.
+// A nil curve defaults to ease.Linear.
 func New(keys []Key, e ease.Func) Track {
 	if e == nil {
 		e = ease.Linear
 	}
 	cp := append([]Key(nil), keys...)
 	sort.SliceStable(cp, func(i, j int) bool { return cp[i].At < cp[j].At })
-	return Track{keys: cp, ease: e}
+	out := make([]Key, 0, len(cp))
+	for _, k := range cp {
+		if n := len(out); n > 0 && out[n-1].At == k.At {
+			out[n-1] = k
+			continue
+		}
+		out = append(out, k)
+	}
+	return Track{keys: out, ease: e}
 }
 
 // Empty reports whether the track has no keyframes.
@@ -45,16 +56,18 @@ func (t Track) Empty() bool { return len(t.keys) == 0 }
 // keyframe and the last value after the last one (clamped, never extrapolated).
 // Between two keyframes the normalized progress is shaped by the easing curve
 // and linearly interpolates the bracketing values. An empty track returns 0.
+// A non-finite result (a keyframe value of NaN/±Inf, or an interpolation that
+// overflows) is reported as 0, so Eval always returns a finite scalar.
 func (t Track) Eval(at clip.Time) float64 {
 	if len(t.keys) == 0 {
 		return 0
 	}
 	if at <= t.keys[0].At {
-		return t.keys[0].Val
+		return finiteOrZero(t.keys[0].Val)
 	}
 	last := len(t.keys) - 1
 	if at >= t.keys[last].At {
-		return t.keys[last].Val
+		return finiteOrZero(t.keys[last].Val)
 	}
 	// Keyframe counts are tiny (a handful per animation), so a linear scan for
 	// the bracketing segment [i, i+1) is simplest and fast enough.
@@ -65,8 +78,16 @@ func (t Track) Eval(at clip.Time) float64 {
 	a, b := t.keys[i], t.keys[i+1]
 	span := b.At - a.At
 	if span <= 0 {
-		return b.Val
+		return finiteOrZero(b.Val)
 	}
 	p := t.ease(float64(at-a.At) / float64(span))
-	return a.Val + (b.Val-a.Val)*p
+	return finiteOrZero(a.Val + (b.Val-a.Val)*p)
+}
+
+// finiteOrZero maps NaN and ±Inf to 0.
+func finiteOrZero(v float64) float64 {
+	if math.IsNaN(v) || math.IsInf(v, 0) {
+		return 0
+	}
+	return v
 }

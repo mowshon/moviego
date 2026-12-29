@@ -3,6 +3,7 @@ package effect_test
 import (
 	"context"
 	"errors"
+	"math"
 	"sync"
 	"testing"
 	"time"
@@ -591,6 +592,19 @@ func TestSpeedAndLoopDuration(t *testing.T) {
 	}
 }
 
+func TestSpeedPositiveFiniteFactors(t *testing.T) {
+	base := solidImage(2, 2, 0).WithDuration(4 * time.Second).(video.VideoClip)
+	for _, factor := range []float64{1e-3, 0.5, 1, 3, 1e3} {
+		out, err := effect.MultiplySpeed{Factor: factor}.ApplyVideo(base)
+		if err != nil {
+			t.Fatalf("factor=%v: %v", factor, err)
+		}
+		if d := out.Duration(); d != clip.Time(float64(4*time.Second)/factor) {
+			t.Errorf("factor=%v: duration = %v, want %v", factor, d, clip.Time(float64(4*time.Second)/factor))
+		}
+	}
+}
+
 func TestEffectValidationErrors(t *testing.T) {
 	base := solidImage(8, 8, 0).WithDuration(time.Second).(video.VideoClip)
 	cases := []struct {
@@ -602,6 +616,9 @@ func TestEffectValidationErrors(t *testing.T) {
 		{"resize negative scale", effect.Resize{Scale: -1}, effect.ErrInvalidResize},
 		{"speed zero", effect.MultiplySpeed{Factor: 0}, effect.ErrInvalidFactor},
 		{"speed negative", effect.MultiplySpeed{Factor: -2}, effect.ErrInvalidFactor},
+		{"speed NaN", effect.MultiplySpeed{Factor: math.NaN()}, effect.ErrInvalidFactor},
+		{"speed +Inf", effect.MultiplySpeed{Factor: math.Inf(1)}, effect.ErrInvalidFactor},
+		{"speed -Inf", effect.MultiplySpeed{Factor: math.Inf(-1)}, effect.ErrInvalidFactor},
 		{"loop zero", effect.Loop{N: 0}, effect.ErrInvalidLoopCount},
 		{"loop negative", effect.Loop{N: -3}, effect.ErrInvalidLoopCount},
 		{"chroma key similarity", effect.ChromaKey{Similarity: 2}, effect.ErrInvalidChromaKey},
