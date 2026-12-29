@@ -153,19 +153,24 @@ func (n *CompositeNode) Size() clip.Size         { return n.size }
 func (n *CompositeNode) Rate() (clip.Rate, bool) { return n.rate, n.hasRate }
 func (n *CompositeNode) HasMask() bool           { return n.transparent }
 
-// Audio mixes every child's audio sidecar, each placed at the child's composite
-// start so it plays in lockstep with that child's video (RenderInto renders a
-// child at local time t-ch.Start; the mix gates and samples the child's audio
-// over the same [ch.Start, ch.Start+dur) window). Children without audio
-// contribute silence; the result is nil only when no child has audio. A single
-// child is still wrapped in a Mix so its start placement is honored on render
-// (a bare audio node ignores its own Start; only the mixer applies it).
+// Audio mixes every child's audio sidecar, each trimmed to the child's video
+// duration and placed at the child's composite start so it plays in lockstep
+// with that child's video (RenderInto renders a child at local time t-ch.Start;
+// the mix gates and samples the child's audio over the same
+// [ch.Start, ch.Start+childDur) window, so a longer sidecar — e.g. a music bed
+// attached with WithAudio — cannot bleed into later siblings). Children without
+// audio contribute silence; the result is nil only when no child has audio. A
+// single child is still wrapped in a Mix so its start placement is honored on
+// render (a bare audio node ignores its own Start; only the mixer applies it).
 func (n *CompositeNode) Audio() audio.AudioClip {
 	tracks := make([]audio.AudioClip, 0, len(n.children))
 	for _, ch := range n.children {
 		a := ch.Clip.Audio()
 		if a == nil {
 			continue
+		}
+		if d := ch.Clip.Duration(); clip.Finite(d) {
+			a = audio.SubclipDur(a, 0, d)
 		}
 		tracks = append(tracks, a.WithStart(ch.Start).(audio.AudioClip))
 	}

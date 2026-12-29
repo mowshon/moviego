@@ -107,7 +107,10 @@ func (n *AudioMixNode) Channels() int   { return n.channels }
 
 // SamplesInto sums every active child into dst. dst is zeroed, then each child
 // is pulled at its own rate and added within its [start, end) window, with
-// channel up-mixing for mono sources.
+// channel up-mixing for mono sources. When the mix's own duration is known, the
+// emitted chunk is also bounded to [0, dur): a root mixer shortened with
+// WithDuration is pulled to the video duration by the render but must stop at
+// its declared end like shiftNode and friends.
 func (n *AudioMixNode) SamplesInto(ctx context.Context, start clip.Time, count int, dst *clip.AudioBuffer) error {
 	if err := ctx.Err(); err != nil {
 		return err
@@ -117,17 +120,35 @@ func (n *AudioMixNode) SamplesInto(ctx context.Context, start clip.Time, count i
 	if count == 0 {
 		return nil
 	}
-	chunkSpan := clip.SampleTime(count, n.sampleRate)
+	// Output-frame window [winLo, winHi) in this chunk that falls inside the
+	// mix's [0, dur) when the duration is known.
+	winLo, winHi := 0, count
+	if n.hasDur && clip.Finite(n.dur) {
+		base := clip.SampleIndex(start, n.sampleRate)
+		durIdx := clip.SampleIndex(n.dur, n.sampleRate)
+		if base < 0 {
+			winLo = -base
+		}
+		if rem := durIdx - base; rem < winHi {
+			winHi = rem
+		}
+		winLo = clampInt(winLo, 0, count)
+		winHi = clampInt(winHi, 0, count)
+		if winLo >= winHi {
+			return nil
+		}
+	}
+	chunkSpan := clip.SampleTime(winHi, n.sampleRate)
 	for _, c := range n.children {
 		cs := c.Start()
-		// Skip a child that does not overlap [start, start+chunkSpan).
+		// Skip a child that does not overlap [start, start+winHi).
 		if start+chunkSpan <= cs {
 			continue
 		}
 		if cend := c.End(); clip.Finite(cend) && start >= cend {
 			continue
 		}
-		if err := n.addChild(ctx, c, start, count, dst); err != nil {
+		if err := n.addChild(ctx, c, start, count, winLo, winHi, dst); err != nil {
 			return err
 		}
 	}
@@ -136,8 +157,9 @@ func (n *AudioMixNode) SamplesInto(ctx context.Context, start clip.Time, count i
 
 // addChild pulls one child for the chunk and adds its gated, remixed samples
 // into dst. The child is pulled at its child-local time; its own SamplesInto
-// zero-pads outside the file, and the [start, end) window is enforced here.
-func (n *AudioMixNode) addChild(ctx context.Context, c AudioClip, start clip.Time, count int, dst *clip.AudioBuffer) error {
+// zero-pads outside the file, and the [start, end) window is enforced here,
+// intersect with the mix's own [winLo, winHi) output bounds.
+func (n *AudioMixNode) addChild(ctx context.Context, c AudioClip, start clip.Time, count, winLo, winHi int, dst *clip.AudioBuffer) error {
 	cs := c.Start()
 	local := start - cs
 	childRate := c.SampleRate()
@@ -149,8 +171,8 @@ func (n *AudioMixNode) addChild(ctx context.Context, c AudioClip, start clip.Tim
 	if cend := c.End(); clip.Finite(cend) {
 		hi = firstSampleAtOrAfter(cend-start, n.sampleRate)
 	}
-	lo = clampInt(lo, 0, count)
-	hi = clampInt(hi, 0, count)
+	lo = clampInt(lo, winLo, winHi)
+	hi = clampInt(hi, winLo, winHi)
 	if lo >= hi {
 		return nil
 	}

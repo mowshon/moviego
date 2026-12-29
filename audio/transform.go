@@ -232,14 +232,37 @@ func (n *speedNode) SamplesInto(ctx context.Context, start clip.Time, count int,
 	if count == 0 {
 		return nil
 	}
+	clear(dst.Samples)
 	// Fractional source sample position for output frame j. Input and output
 	// share the rate, so output sample (startSample+j) maps to source sample
 	// (startSample+j)*factor exactly — no clip.Time round-trip, so an integer
 	// factor lands on integer source samples (frac == 0).
 	startSample := clip.SampleIndex(start, rate)
 	posAt := func(j int) float64 { return float64(startSample+j) * n.factor }
-	srcLo := int(math.Floor(posAt(0)))
-	srcHi := int(math.Floor(posAt(count))) + 2 // +1 span, +1 guard for the k+1 read
+
+	// Restrict the emitted chunk to the output window [0, durIdx) when the
+	// speed's duration is known: a root speed node pulled to a longer video must
+	// stop at its declared end, and out-of-window frames stay silent.
+	jLo, jHi := 0, count
+	if n.hasDur && clip.Finite(n.dur) {
+		durIdx := clip.SampleIndex(n.dur, rate)
+		if startSample < 0 {
+			jLo = -startSample
+		}
+		if rem := durIdx - startSample; rem < jHi {
+			jHi = rem
+		}
+		jLo = clampInt(jLo, 0, count)
+		jHi = clampInt(jHi, 0, count)
+		if jLo >= jHi {
+			return nil // nothing in-window; dst stays silent
+		}
+	}
+
+	// Pull only the source span touching [jLo, jHi), with the +1 guard for the
+	// k+1 read at the last emitted frame.
+	srcLo := int(math.Floor(posAt(jLo)))
+	srcHi := int(math.Floor(posAt(jHi))) + 2
 	srcCount := srcHi - srcLo
 	if srcCount < 1 {
 		srcCount = 1
@@ -247,7 +270,7 @@ func (n *speedNode) SamplesInto(ctx context.Context, start clip.Time, count int,
 	if err := n.inner.SamplesInto(ctx, clip.SampleTime(srcLo, rate), srcCount, n.scratch); err != nil {
 		return err
 	}
-	for j := 0; j < count; j++ {
+	for j := jLo; j < jHi; j++ {
 		pos := posAt(j)
 		whole := math.Floor(pos)
 		k := int(whole) - srcLo

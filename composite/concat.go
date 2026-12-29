@@ -151,10 +151,12 @@ func (n *ConcatChainNode) Size() clip.Size         { return n.size }
 func (n *ConcatChainNode) Rate() (clip.Rate, bool) { return n.rate, n.hasRate }
 func (n *ConcatChainNode) HasMask() bool           { return n.hasMask }
 
-// Audio mixes each child's audio sidecar placed at its cumulative start time, so
-// the tracks play back to back in sync with the video (RenderInto runs child i
-// at local time t-timings[i]). Because the children abut and the mix gate is
-// half-open, there is no overlap at a boundary. A child without audio leaves its
+// Audio mixes each child's audio sidecar trimmed to the child's video duration
+// and placed at its cumulative start time, so the tracks play back to back in
+// sync with the video (RenderInto runs child i at local time t-timings[i]). A
+// sidecar longer than its child (e.g. a music bed attached with WithAudio) is
+// bounded to the child's span, and because the children abut and the mix gate is
+// half-open there is no overlap at a boundary. A child without audio leaves its
 // span silent; the result is nil only when no child has audio.
 func (n *ConcatChainNode) Audio() audio.AudioClip {
 	tracks := make([]audio.AudioClip, 0, len(n.children))
@@ -162,6 +164,9 @@ func (n *ConcatChainNode) Audio() audio.AudioClip {
 		a := c.Audio()
 		if a == nil {
 			continue
+		}
+		if d := c.Duration(); clip.Finite(d) {
+			a = audio.SubclipDur(a, 0, d)
 		}
 		tracks = append(tracks, a.WithStart(n.timings[i]).(audio.AudioClip))
 	}
