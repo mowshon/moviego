@@ -157,11 +157,13 @@ const capSegments = 12
 
 // traceCap appends a semicircular arc around (cx, cy), sweeping the offset
 // vector (ox, oy) — a point on the rim — through 180° to its opposite side, so
-// the cap closes the capsule outline.
+// the cap closes the capsule outline. The sweep runs clockwise (decreasing
+// angle), which bulges the arc outward past the segment end rather than carving
+// it back into the segment.
 func traceCap(rz *vector.Rasterizer, cx, cy, ox, oy float64) {
 	start := math.Atan2(oy, ox)
 	for i := 1; i <= capSegments; i++ {
-		a := start + math.Pi*float64(i)/capSegments
+		a := start - math.Pi*float64(i)/capSegments
 		rz.LineTo(float32(cx+math.Cos(a)*math.Hypot(ox, oy)), float32(cy+math.Sin(a)*math.Hypot(ox, oy)))
 	}
 }
