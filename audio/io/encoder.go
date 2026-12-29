@@ -57,7 +57,7 @@ func OpenEncoder(ctx context.Context, out string, opts EncoderOptions) (*Encoder
 	if opts.Bitrate != "" {
 		args = append(args, "-b:a", opts.Bitrate)
 	}
-	args = append(args, out)
+	args = append(args, ffmpeg.SafeInputPath(out))
 
 	proc, err := ffmpeg.Start(ctx, ffmpeg.Spec{Path: bin, Args: args, Stdin: true})
 	if err != nil {

@@ -343,14 +343,38 @@ func (v *Video) derive(inner video.VideoClip) *Video {
 func (v *Video) Err() error { return v.err }
 
 // Duration reports the clip's duration. It returns Infinite when the length is
-// unknown or unbounded (a generated source before WithDuration).
-func (v *Video) Duration() Time { return v.inner.Duration() }
+// unknown or unbounded (a generated source before WithDuration, or an
+// error-carrying handle with no inner clip).
+func (v *Video) Duration() Time {
+	if v.inner == nil {
+		return Infinite
+	}
+	return v.inner.Duration()
+}
 
-// Size returns the clip's display size.
-func (v *Video) Size() Size { return v.inner.Size() }
+// Size returns the clip's display size. An error-carrying handle yields the
+// zero Size.
+func (v *Video) Size() Size {
+	if v.inner == nil {
+		return Size{}
+	}
+	return v.inner.Size()
+}
 
-// Rate returns the clip's frame rate; ok is false when unknown.
-func (v *Video) Rate() (Rate, bool) { return v.inner.Rate() }
+// Rate returns the clip's frame rate; ok is false when unknown or the handle
+// carries no clip.
+func (v *Video) Rate() (Rate, bool) {
+	if v.inner == nil {
+		return Rate{}, false
+	}
+	return v.inner.Rate()
+}
 
-// Close releases the clip's resources. It is idempotent.
-func (v *Video) Close() error { return v.inner.Close() }
+// Close releases the clip's resources. It is idempotent and is a no-op for an
+// error-carrying handle with no inner clip.
+func (v *Video) Close() error {
+	if v.inner == nil {
+		return nil
+	}
+	return v.inner.Close()
+}
