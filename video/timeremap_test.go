@@ -120,11 +120,11 @@ func TestFreezeStartAndEnd(t *testing.T) {
 	if d := end.Duration(); d != 3*time.Second {
 		t.Errorf("FreezeEnd duration = %v, want 3s", d)
 	}
-	// During the tail hold the source time clamps near the end (within one tick).
-	tick := (clip.Rate{Num: 30, Den: 1}).FrameTime(1)
+	// During the tail hold the source time clamps to the last emitted frame.
+	last := (clip.Rate{Num: 30, Den: 1}).FrameTime(59)
 	got := mappedTime(t, end, src, 2500*time.Millisecond)
-	if got > 2*time.Second || got < 2*time.Second-tick {
-		t.Errorf("FreezeEnd hold map = %v, want just inside 2s", got)
+	if got != last {
+		t.Errorf("FreezeEnd hold map = %v, want last frame time %v", got, last)
 	}
 }
 
