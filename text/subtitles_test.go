@@ -6,6 +6,8 @@ import (
 	"testing"
 
 	"github.com/mowshon/moviego/v2/clip"
+	"github.com/mowshon/moviego/v2/composite"
+	"github.com/mowshon/moviego/v2/video"
 )
 
 func newTestSubs(t *testing.T, opts SubtitleOptions, cues ...Cue) *SubtitlesNode {
@@ -286,6 +288,113 @@ func TestVPosOverridesPlacement(t *testing.T) {
 	}
 	if first < 0 || first > 200 {
 		t.Fatalf("VPos 0.25 should place text in the upper half, first painted row=%d", first)
+	}
+}
+
+// inkBoundsX renders the clip at time at and returns the min/max painted x, or
+// minX == -1 when nothing is painted.
+func inkBoundsX(t *testing.T, n *SubtitlesNode, size clip.Size, at clip.Time) (minX, maxX int) {
+	t.Helper()
+	rgb := clip.NewFrame(size.W, size.H, clip.RGB24)
+	alpha := clip.NewFrame(size.W, size.H, clip.Gray8)
+	if _, err := n.RenderInto(context.Background(), at, rgb, alpha); err != nil {
+		t.Fatal(err)
+	}
+	minX, maxX = -1, -1
+	for y := 0; y < size.H; y++ {
+		for x := 0; x < size.W; x++ {
+			if alpha.Pix[y*alpha.Stride+x] == 0 {
+				continue
+			}
+			if minX < 0 || x < minX {
+				minX = x
+			}
+			if x > maxX {
+				maxX = x
+			}
+		}
+	}
+	return minX, maxX
+}
+
+func TestDefaultAlignmentCentersCue(t *testing.T) {
+	// An unset Align is AlignLeft (the zero value), which left-flushed the cue
+	// inside its full-width caption frame; defaults must center it on the canvas.
+	size := clip.Size{W: 200, H: 100}
+	n := newTestSubs(t, SubtitleOptions{Size: size, FontSize: 20},
+		Cue{Start: sec(0), End: sec(1), Text: "Hi"})
+	if n.opts.Align != AlignCenter {
+		t.Fatalf("default Align = %v, want AlignCenter", n.opts.Align)
+	}
+	minX, maxX := inkBoundsX(t, n, size, sec(0.5))
+	if minX < 0 {
+		t.Fatal("default cue painted nothing")
+	}
+	if mid := (minX + maxX) / 2; mid < 90 || mid > 110 {
+		t.Fatalf("default cue ink spans x=[%d,%d], centre %d, want ~100 (canvas centre)", minX, maxX, mid)
+	}
+}
+
+func TestAlignmentRespected(t *testing.T) {
+	size := clip.Size{W: 200, H: 100}
+	cue := Cue{Start: sec(0), End: sec(1), Text: "Hi"}
+
+	right := newTestSubs(t, SubtitleOptions{Size: size, FontSize: 20, Align: AlignRight}, cue)
+	minX, maxX := inkBoundsX(t, right, size, sec(0.5))
+	if minX < 0 {
+		t.Fatal("right-aligned cue painted nothing")
+	}
+	if mid := (minX + maxX) / 2; mid < 150 {
+		t.Errorf("AlignRight cue ink spans x=[%d,%d], centre %d, want right-aligned (centre > 150)", minX, maxX, mid)
+	}
+
+	center := newTestSubs(t, SubtitleOptions{Size: size, FontSize: 20, Align: AlignCenter}, cue)
+	minX, maxX = inkBoundsX(t, center, size, sec(0.5))
+	if minX < 0 {
+		t.Fatal("centered cue painted nothing")
+	}
+	if mid := (minX + maxX) / 2; mid < 90 || mid > 110 {
+		t.Errorf("AlignCenter cue ink spans x=[%d,%d], centre %d, want ~100", minX, maxX, mid)
+	}
+}
+
+func TestEmptySubtitlesHasFiniteZeroDuration(t *testing.T) {
+	n, err := NewSubtitles(nil, SubtitleOptions{Size: clip.Size{W: 64, H: 64}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d := n.Duration(); d != 0 || !clip.Finite(d) {
+		t.Fatalf("empty subtitles duration = %v, want finite 0", d)
+	}
+	if e := n.End(); !clip.Finite(e) {
+		t.Fatalf("empty subtitles end = %v, want finite", e)
+	}
+	// Cues whose ends are all non-positive leave the latest end at 0 — still
+	// finite, not an unknown duration.
+	z, err := NewSubtitles([]Cue{{Start: sec(0), End: sec(0), Text: "x"}}, SubtitleOptions{Size: clip.Size{W: 64, H: 64}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d := z.Duration(); d != 0 || !clip.Finite(d) {
+		t.Fatalf("zero-end subtitles duration = %v, want finite 0", d)
+	}
+}
+
+func TestCompositeWithEmptySubtitlesStaysFinite(t *testing.T) {
+	// An empty subtitles clip reports duration 0, not Infinite, so a composite
+	// containing it keeps the bounded duration of its other children.
+	size := clip.Size{W: 64, H: 64}
+	bg := video.NewColor(size, [3]byte{}).WithDuration(sec(1)).(video.VideoClip)
+	subs, err := NewSubtitles(nil, SubtitleOptions{Size: size})
+	if err != nil {
+		t.Fatal(err)
+	}
+	comp := composite.New([]composite.CompositeChild{
+		{Clip: bg},
+		{Clip: subs, Layer: 1},
+	}, composite.Options{})
+	if d := comp.Duration(); d != sec(1) {
+		t.Fatalf("composite duration = %v, want 1s (empty subtitles must not make it unbounded)", d)
 	}
 }
 

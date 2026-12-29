@@ -64,8 +64,8 @@ func ParseASS(r io.Reader) ([]Cue, error) {
 		case "format":
 			startIdx, endIdx, textIdx, numFields = eventColumns(val)
 		case "dialogue":
-			if textIdx < 0 {
-				continue // a Dialogue before its Format: cannot map columns
+			if startIdx < 0 || endIdx < 0 || textIdx < 0 {
+				continue // no usable Format: (a Dialogue before it, or one missing required columns)
 			}
 			if cue, ok := parseDialogue(val, startIdx, endIdx, textIdx, numFields); ok {
 				cues = append(cues, cue)
@@ -106,11 +106,20 @@ func eventColumns(format string) (start, end, text, n int) {
 	return start, end, text, len(cols)
 }
 
-// parseDialogue maps one Dialogue value to a Cue. Text is the last column and
-// may itself contain commas, so the split stops before it.
+// parseDialogue maps one Dialogue value to a Cue. A Format missing the Start,
+// End or Text column, or a line with too few fields, is malformed and skipped
+// rather than indexing out of range. The split stops before the last column, so
+// commas in a trailing Text column survive; a non-trailing Text column is
+// truncated at its next comma (rare, and not reconstructed here).
 func parseDialogue(val string, startIdx, endIdx, textIdx, numFields int) (Cue, bool) {
+	if numFields <= 0 || startIdx < 0 || endIdx < 0 || textIdx < 0 {
+		return Cue{}, false
+	}
 	fields := strings.SplitN(val, ",", numFields)
 	if len(fields) < numFields {
+		return Cue{}, false
+	}
+	if startIdx >= len(fields) || endIdx >= len(fields) || textIdx >= len(fields) {
 		return Cue{}, false
 	}
 	start, ok1 := parseASSTime(fields[startIdx])

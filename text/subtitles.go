@@ -40,10 +40,10 @@ const (
 
 // SubtitleOptions configures a SubtitlesNode. Size is the (required) transparent
 // canvas the cues are drawn onto. In the default LayoutCaption the text is
-// wrapped to the canvas width minus the horizontal margin and anchored to the
-// bottom margin; in LayoutWordCenter each word is centered. Zero fields take
-// sensible defaults (white text, 1px black outline, 24px font, margins of one
-// twentieth of the canvas).
+// wrapped to the canvas width minus the horizontal margin, centered, and
+// anchored to the bottom margin; in LayoutWordCenter each word is centered.
+// Zero fields take sensible defaults (white text, 1px black outline, 24px font,
+// centered alignment, margins of one twentieth of the canvas).
 type SubtitleOptions struct {
 	Size        clip.Size
 	FontPath    string
@@ -51,7 +51,7 @@ type SubtitleOptions struct {
 	Color       color.Color
 	Stroke      color.Color
 	StrokeWidth float64
-	Align       Align
+	Align       Align // unset (AlignLeft) is promoted to AlignCenter, as in Credits
 	Layout      SubtitleLayout
 	VPos        float64 // vertical center as a fraction of height (0,1]; 0 → layout default
 	MarginH     int
@@ -84,7 +84,8 @@ type SubtitlesNode struct {
 }
 
 // NewSubtitles builds a subtitles clip from cues over a transparent canvas of
-// opts.Size. Its duration is the latest unit end.
+// opts.Size. Its duration is the latest unit end, or 0 when there are no cues;
+// it is always known (finite), even for an empty cue list.
 func NewSubtitles(cues []Cue, opts SubtitleOptions) (*SubtitlesNode, error) {
 	if opts.Size.W <= 0 || opts.Size.H <= 0 {
 		return nil, clip.Wrap("subtitles", ErrNoCanvas)
@@ -108,7 +109,7 @@ func NewSubtitles(cues []Cue, opts SubtitleOptions) (*SubtitlesNode, error) {
 		cache:  cache.NewLRU[int, *clip.Frame](capSize),
 		render: Render,
 		dur:    dur,
-		hasDur: dur > 0,
+		hasDur: true,
 	}, nil
 }
 
@@ -176,6 +177,13 @@ func withSubDefaults(o SubtitleOptions) SubtitleOptions {
 	}
 	if o.MarginV <= 0 {
 		o.MarginV = o.Size.H / 20
+	}
+	// Captions read centered by convention; an unset Align (AlignLeft, the zero
+	// value) would left-flush text inside the centered full-width caption frame.
+	// As with Credits, an explicit AlignLeft is promoted too — left alignment is
+	// not representable.
+	if o.Align == AlignLeft {
+		o.Align = AlignCenter
 	}
 	return o
 }
@@ -279,9 +287,9 @@ func (n *SubtitlesNode) ParallelSafe() bool              { return true }
 func (n *SubtitlesNode) SourceAccess() video.AccessClass { return video.AccessStatic }
 
 // RenderInto fills the transparent canvas: cleared to fully transparent, with
-// the active unit's text blitted in. The text is centered horizontally and
-// placed vertically per the layout (bottom margin for captions, centered for
-// word-centered), clipped to the canvas.
+// the active unit's text blitted in. Horizontal placement follows Align
+// (centered by default); vertical placement follows the layout (bottom margin
+// for captions, centered for word-centered), clipped to the canvas.
 func (n *SubtitlesNode) RenderInto(ctx context.Context, t clip.Time, rgbDst, alphaDst *clip.Frame) (bool, error) {
 	if err := ctx.Err(); err != nil {
 		return false, err
