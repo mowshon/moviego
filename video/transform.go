@@ -10,7 +10,8 @@ import (
 
 // TimeTransformNode maps output time to source time (subclip, speed, loop,
 // reverse). It owns no pixels: rendering delegates to the inner clip at the
-// mapped time. SourceAccess is set by the constructor that builds it.
+// mapped time. SourceAccess is the constructor's own mapping class raised to
+// the inner clip's, so a random-access child (e.g. Reverse) is never dropped.
 type TimeTransformNode struct {
 	inner  VideoClip
 	mapT   func(clip.Time) clip.Time
@@ -141,7 +142,7 @@ func Subclip(inner VideoClip, a, b clip.Time) VideoClip {
 			mapT:      func(t clip.Time) clip.Time { return a + t },
 			dur:       b - a,
 			hasDur:    true,
-			access:    AccessLinear,
+			access:    maxAccess(AccessLinear, inner.SourceAccess()),
 			audioClip: subclipAudio(inner.Audio(), a, b-a),
 			filterFn:  trimFilter(a, b-a),
 		}
@@ -166,7 +167,7 @@ func Subclip(inner VideoClip, a, b clip.Time) VideoClip {
 		mapT:      func(t clip.Time) clip.Time { return a + t },
 		dur:       dur,
 		hasDur:    resolved,
-		access:    AccessLinear,
+		access:    maxAccess(AccessLinear, inner.SourceAccess()),
 		audioClip: au,
 		filterFn:  ff,
 	}
@@ -195,6 +196,17 @@ func subclipAudio(a audio.AudioClip, offset, dur clip.Time) audio.AudioClip {
 	return audio.SubclipDur(a, offset, dur)
 }
 
+// maxAccess returns the more restrictive (higher) of two source-access
+// classes. A time transform composes with its inner clip, so it must report
+// the stronger of its own mapping class and the inner clip's: a linear remap
+// over a random-access source still reads that source non-monotonically.
+func maxAccess(a, b AccessClass) AccessClass {
+	if b > a {
+		return b
+	}
+	return a
+}
+
 func clampTime(t, lo, hi clip.Time) clip.Time {
 	if t < lo {
 		return lo
@@ -207,8 +219,9 @@ func clampTime(t, lo, hi clip.Time) clip.Time {
 
 // MultiplySpeed plays inner faster (factor > 1) or slower (factor < 1) by
 // mapping output time t to source time t*factor and scaling the duration by
-// 1/factor. Only positive factors are supported here (monotonic source access,
-// AccessLinear); reverse/negative speed would require random-access reads.
+// 1/factor. Only positive factors are supported here (monotonic source access;
+// the node's own class is AccessLinear, raised to the inner clip's);
+// reverse/negative speed would require random-access reads.
 func MultiplySpeed(inner VideoClip, factor float64) VideoClip {
 	dur := inner.Duration()
 	hasDur := clip.Finite(dur)
@@ -225,7 +238,7 @@ func MultiplySpeed(inner VideoClip, factor float64) VideoClip {
 		mapT:      func(t clip.Time) clip.Time { return clip.Time(float64(t) * factor) },
 		dur:       out,
 		hasDur:    hasDur,
-		access:    AccessLinear,
+		access:    maxAccess(AccessLinear, inner.SourceAccess()),
 		audioClip: au,
 		filterFn: func(ctx ffmpeg.FilterContext) (ffmpeg.FilterFragment, bool) {
 			in := ctx.Inputs[0]

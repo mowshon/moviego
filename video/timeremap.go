@@ -32,6 +32,11 @@ type TimePoint struct {
 // ramps, freeze) stays AccessLinear and keeps the clip on the parallel pipeline;
 // a segment that rewinds the source is AccessRandom, routing the clip to the
 // sequential engine (one forward decoder cannot serve a backward read cheaply).
+// The reported class is raised to the inner clip's, so a forward curve over a
+// random-access source still routes sequentially. When the inner duration is
+// finite, the mapped source time is clamped to the clip's last playable frame
+// time so the curve never asks past the last frame (which would end the export
+// at EOF while Duration still reported the last Out).
 // No faithful single FFmpeg filter expresses an arbitrary curve, so the node
 // renders on the Go path. The audio sidecar is remapped by the same curve.
 func TimeRemap(inner VideoClip, points []TimePoint, e ease.Func) (VideoClip, error) {
@@ -44,6 +49,11 @@ func TimeRemap(inner VideoClip, points []TimePoint, e ease.Func) (VideoClip, err
 	}
 	dur := pts[len(pts)-1].Out
 	mapT := remapFunc(pts, e)
+	if srcDur, ok := finiteDuration(inner); ok {
+		last := lastFrameTime(inner, srcDur)
+		base := mapT
+		mapT = func(t clip.Time) clip.Time { return clampTime(base(t), 0, last) }
+	}
 	access := AccessLinear
 	for i := 0; i+1 < len(pts); i++ {
 		if pts[i+1].In < pts[i].In {
@@ -55,15 +65,18 @@ func TimeRemap(inner VideoClip, points []TimePoint, e ease.Func) (VideoClip, err
 }
 
 // Freeze holds the frame at source time at for hold, then resumes playback from
-// at. The held source time never decreases, so the clip stays AccessLinear and
-// pipeline-eligible; the forward decoder's last-frame cache serves the repeated
-// reads. It needs a known duration and returns ErrNoDuration otherwise.
+// at. at is clamped into [0, last playable frame time], so freezing at or past
+// the end holds the true final frame rather than one past it (which the decoder
+// would surface as EOF and truncate the export). The held source time never
+// decreases, so the clip stays AccessLinear (raised to the inner clip's class)
+// and pipeline-eligible; the forward decoder's last-frame cache serves the
+// repeated reads. It needs a known duration and returns ErrNoDuration otherwise.
 func Freeze(inner VideoClip, at, hold clip.Time) (VideoClip, error) {
 	srcDur, ok := finiteDuration(inner)
 	if !ok {
 		return nil, clip.Wrap("freeze", clip.ErrNoDuration)
 	}
-	at = clampTime(at, 0, srcDur)
+	at = clampTime(at, 0, lastFrameTime(inner, srcDur))
 	if hold < 0 {
 		hold = 0
 	}
@@ -81,7 +94,7 @@ func Freeze(inner VideoClip, at, hold clip.Time) (VideoClip, error) {
 }
 
 // FreezeStart holds frame 0 for hold before the clip plays. It stays
-// AccessLinear and pipeline-eligible.
+// AccessLinear (raised to the inner clip's class) and pipeline-eligible.
 func FreezeStart(inner VideoClip, hold clip.Time) (VideoClip, error) {
 	srcDur, ok := finiteDuration(inner)
 	if !ok {
@@ -100,7 +113,7 @@ func FreezeStart(inner VideoClip, hold clip.Time) (VideoClip, error) {
 }
 
 // FreezeEnd holds the last frame for hold after the clip plays. It stays
-// AccessLinear and pipeline-eligible.
+// AccessLinear (raised to the inner clip's class) and pipeline-eligible.
 func FreezeEnd(inner VideoClip, hold clip.Time) (VideoClip, error) {
 	srcDur, ok := finiteDuration(inner)
 	if !ok {
@@ -120,7 +133,8 @@ func FreezeEnd(inner VideoClip, hold clip.Time) (VideoClip, error) {
 }
 
 // newTimeRemap builds the TimeTransformNode shared by TimeRemap and the Freeze
-// family, wiring the audio sidecar through the same output→source map.
+// family, wiring the audio sidecar through the same output→source map. The node
+// reports the max of the caller's access class and the inner clip's.
 func newTimeRemap(inner VideoClip, mapT func(clip.Time) clip.Time, dur clip.Time, access AccessClass) VideoClip {
 	var au audio.AudioClip
 	if a := inner.Audio(); a != nil {
@@ -131,7 +145,7 @@ func newTimeRemap(inner VideoClip, mapT func(clip.Time) clip.Time, dur clip.Time
 		mapT:      mapT,
 		dur:       dur,
 		hasDur:    true,
-		access:    access,
+		access:    maxAccess(access, inner.SourceAccess()),
 		audioClip: au,
 	}
 }
@@ -190,17 +204,18 @@ func finiteDuration(c VideoClip) (clip.Time, bool) {
 	return d, clip.Finite(d)
 }
 
-// lastFrameTime returns a time that resolves to the clip's final frame: one
-// frame-tick inside the duration when the rate is known (so a frame-index lookup
-// floors to the last frame rather than one past it), else the duration itself.
-// For rate-unknown sources this returns srcDur, which is one past the half-open
-// source range. That is intentional: static sources (image, color) ignore the
-// exact time, so any value is safe; file sources always carry a known rate and
-// never reach this branch.
+// lastFrameTime returns a time that resolves to the clip's final emitted frame.
+// When the rate is known it is derived from the frame count — the timestamp of
+// the last frame the export schedule emits (FrameTime(FrameCount-1)) — so a
+// duration that is not an exact multiple of the frame interval still maps to
+// the true last frame rather than one before it. For rate-unknown sources this
+// returns srcDur, which is one past the half-open source range. That is
+// intentional: static sources (image, color) ignore the exact time, so any value
+// is safe; file sources always carry a known rate and never reach this branch.
 func lastFrameTime(c VideoClip, dur clip.Time) clip.Time {
 	if rate, ok := c.Rate(); ok {
-		if t := dur - rate.FrameTime(1); t >= 0 {
-			return t
+		if n := FrameCount(rate, dur); n > 0 {
+			return rate.FrameTime(n - 1)
 		}
 		return 0
 	}

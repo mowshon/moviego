@@ -37,12 +37,15 @@ func Reverse(inner VideoClip) (VideoClip, error) {
 
 // reverseMap builds the output→source time map that reflects the frame index.
 // A rated source reflects exactly (output frame i -> source frame N-1-i); a
-// rate-less static source (image/color) ignores the exact time, so a clamped
-// continuous mirror is sufficient.
+// rate-less source has no frame grid, so the continuous mirror is biased one
+// nanosecond inside the mirrored interval (srcDur - t - 1ns). That lands a
+// boundary timestamp on the mirrored image rather than on the next forward one
+// (a Durations image sequence resolves a boundary to the following image), while
+// static sources (image/color) ignore the exact time and are unaffected.
 func reverseMap(inner VideoClip, srcDur clip.Time) func(clip.Time) clip.Time {
 	rate, ok := inner.Rate()
 	if !ok {
-		return func(t clip.Time) clip.Time { return clampTime(srcDur-t, 0, srcDur) }
+		return func(t clip.Time) clip.Time { return clampTime(srcDur-t-time.Nanosecond, 0, srcDur) }
 	}
 	last := FrameCount(rate, srcDur) - 1
 	if last < 0 {
