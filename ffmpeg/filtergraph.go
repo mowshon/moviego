@@ -143,12 +143,13 @@ func Transpose(in, out string, quarter int) string {
 
 // RotateAngle emits an arbitrary-angle rotation. angle is clockwise radians (to
 // match imagex.RotateAngleInto and the Go path); ow/oh set the output canvas,
-// and col fills the exposed corners. FFmpeg's rotate measures counter-clockwise,
-// so the angle is negated. The bilinear kernel differs from the Go sampler, a
-// divergence documented in docs/compatibility.md.
+// and col fills the exposed corners. FFmpeg's rotate measures the same
+// clockwise sense in screen coordinates, so the angle is passed through as-is.
+// The bilinear kernel differs from the Go sampler, a divergence documented in
+// docs/compatibility.md.
 func RotateAngle(in, out string, angle float64, ow, oh int, col [3]byte) string {
 	body := fmt.Sprintf("rotate=a=%s:ow=%d:oh=%d:c=0x%02x%02x%02x",
-		formatFloat(-angle), ow, oh, col[0], col[1], col[2])
+		formatFloat(angle), ow, oh, col[0], col[1], col[2])
 	return link([]string{in}, body, out)
 }
 

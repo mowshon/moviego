@@ -250,9 +250,11 @@ flag. Applied automatically by `InputArgs()`, `StreamCopyTrimArgs`, and
 escaped := ffmpeg.escapeFilterValue(path) // package-internal
 ```
 
-Backslash-escapes the characters special to a filtergraph option value
-(`\ ' : [ ] , ;`). Used by `Lut3D` for the file path. Shell-level escaping is
-not needed because arguments are passed directly via `exec.Command`.
+Backslash-escapes the value in two passes: the option level (`\ ' :`) first,
+then the graph level (`\ ' [ ] , ;`) over that result. FFmpeg unescapes a
+filtergraph twice, so `:`, `'` and `\` in a path (e.g. a Windows drive) need
+both levels. Used by `Lut3D` for the file path. Shell-level escaping is not
+needed because arguments are passed directly via `exec.Command`.
 
 ---
 

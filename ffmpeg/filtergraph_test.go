@@ -39,8 +39,8 @@ func TestFilterStringGoldens(t *testing.T) {
 		{"hue", Hue("0:v", "v1", 30, 1.5), "[0:v]hue=h=30:s=1.5[v1]"},
 		{"gblur", GBlur("0:v", "v1", 2.5), "[0:v]gblur=sigma=2.5[v1]"},
 		{"lut3d", Lut3D("0:v", "v1", "film.cube"), "[0:v]lut3d=file=film.cube[v1]"},
-		{"lut3d-escape", Lut3D("0:v", "v1", `C:\Users\a'b,c;d.cube`), `[0:v]lut3d=file=C\:\\Users\\a\'b\,c\;d.cube[v1]`},
-		{"rotate", RotateAngle("0:v", "v1", 0.5, 100, 80, [3]byte{0, 0, 0}), "[0:v]rotate=a=-0.5:ow=100:oh=80:c=0x000000[v1]"},
+		{"lut3d-escape", Lut3D("0:v", "v1", `C:\Users\a'b,c;d.cube`), `[0:v]lut3d=file=C\\:\\\\Users\\\\a\\\'b\,c\;d.cube[v1]`},
+		{"rotate", RotateAngle("0:v", "v1", 0.5, 100, 80, [3]byte{0, 0, 0}), "[0:v]rotate=a=0.5:ow=100:oh=80:c=0x000000[v1]"},
 	}
 	for _, c := range cases {
 		if c.got != c.want {
@@ -83,5 +83,31 @@ func TestSafeInputPathLeadingDash(t *testing.T) {
 	got := g.InputArgs()
 	if len(got) != 2 || got[1] != "./-weird.mp4" {
 		t.Fatalf("InputArgs = %v, want [-i ./-weird.mp4]", got)
+	}
+}
+
+// TestEscapeFilterValue pins the two-level escaping: option level (\ ' :) is
+// applied first, then graph level (\ ' [ ] , ;) over that result. Spaces and
+// '=' are legal in a filter option value and stay literal.
+func TestEscapeFilterValue(t *testing.T) {
+	cases := []struct {
+		name string
+		in   string
+		want string
+	}{
+		{"backslash", `\`, `\\\\`},
+		{"quote", `'`, `\\\'`},
+		{"colon", `:`, `\\:`},
+		{"bracket-open", `[`, `\[`},
+		{"bracket-close", `]`, `\]`},
+		{"comma", `,`, `\,`},
+		{"semicolon", `;`, `\;`},
+		{"space", ` `, ` `},
+		{"equals", `=`, `=`},
+	}
+	for _, c := range cases {
+		if got := escapeFilterValue(c.in); got != c.want {
+			t.Errorf("%s: escapeFilterValue(%q) = %q, want %q", c.name, c.in, got, c.want)
+		}
 	}
 }
