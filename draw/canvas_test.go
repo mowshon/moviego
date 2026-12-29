@@ -87,6 +87,47 @@ func TestLineDrawsAlongSegment(t *testing.T) {
 	}
 }
 
+// TestLineCapsAreRound probes past each endpoint along the line direction: a
+// round cap is painted out to the cap radius and nothing beyond it, at every
+// orientation (the cap arc's start angle depends on the direction).
+func TestLineCapsAreRound(t *testing.T) {
+	cases := []struct {
+		name                 string
+		x1, y1, x2, y2       int
+		midX, midY           int
+		endX, endY           int
+		startX, startY       int
+		farEndX, farEndY     int
+		farStartX, farStartY int
+	}{
+		{"horizontal", 10, 20, 30, 20, 20, 20, 32, 20, 8, 20, 36, 20, 3, 20},
+		{"vertical", 20, 10, 20, 30, 20, 20, 20, 32, 20, 8, 20, 36, 20, 3},
+		{"diagonal", 10, 10, 30, 30, 20, 20, 31, 31, 8, 8, 34, 34, 4, 4},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			f := draw.New(40, 40).
+				Line(tc.x1, tc.y1, tc.x2, tc.y2, color.White, 10).
+				Render()
+			if _, _, _, a := at(f, tc.midX, tc.midY); a < 250 {
+				t.Errorf("midpoint alpha = %d, want opaque", a)
+			}
+			if _, _, _, a := at(f, tc.endX, tc.endY); a < 250 {
+				t.Errorf("pixel just past end alpha = %d, want painted by the round cap", a)
+			}
+			if _, _, _, a := at(f, tc.startX, tc.startY); a < 250 {
+				t.Errorf("pixel just before start alpha = %d, want painted by the round cap", a)
+			}
+			if _, _, _, a := at(f, tc.farEndX, tc.farEndY); a != 0 {
+				t.Errorf("pixel beyond end cap alpha = %d, want 0", a)
+			}
+			if _, _, _, a := at(f, tc.farStartX, tc.farStartY); a != 0 {
+				t.Errorf("pixel beyond start cap alpha = %d, want 0", a)
+			}
+		})
+	}
+}
+
 // TestCustomShape exercises the Shape extension point with a user-defined
 // primitive drawn through Canvas.Draw.
 func TestCustomShape(t *testing.T) {
