@@ -22,6 +22,26 @@ const (
 	fuseDefaultPixFmt = "yuv420p"
 )
 
+// finishFused resolves a fused encode's outcome after Wait. A failed encode or
+// a failed progress drain leaves no usable output, so any partial file is
+// removed in both cases; a canceled context surfaces the context error so
+// callers can match it with errors.Is consistently across engines, matching the
+// Go-engine behavior.
+func finishFused(ctx context.Context, out string, waitErr, progressErr error) error {
+	if waitErr != nil {
+		_ = os.Remove(out)
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return ctxErr
+		}
+		return clip.Wrap("write "+out, waitErr)
+	}
+	if progressErr != nil {
+		_ = os.Remove(out)
+		return clip.Wrap("read ffmpeg progress", progressErr)
+	}
+	return nil
+}
+
 // runFFmpegOnly executes a fused plan as a single FFmpeg invocation: the
 // source(s) and the pre-rendered audio are inputs, the planner's filtergraph
 // produces the video stream, and FFmpeg encodes and muxes in one pass. The
@@ -119,17 +139,8 @@ func runFFmpegOnly(ctx context.Context, plan *Plan, out string, opts ExportOptio
 		lastFrame, progressErr = reportFFmpegProgress(proc.Stdout, prog, plan.Frames)
 	}()
 	<-done
-	if err := proc.Wait(); err != nil {
-		_ = os.Remove(out)
-		// Prefer the context error so callers can use errors.Is(err, context.Canceled)
-		// consistently across engines, matching the Go-engine behavior.
-		if ctxErr := ctx.Err(); ctxErr != nil {
-			return ctxErr
-		}
-		return clip.Wrap("write "+out, err)
-	}
-	if progressErr != nil {
-		return clip.Wrap("read ffmpeg progress", progressErr)
+	if err := finishFused(ctx, out, proc.Wait(), progressErr); err != nil {
+		return err
 	}
 	// The scheduled count is an upper bound: a source that ends before its
 	// declared duration writes fewer frames. Mirror the Go path and re-publish

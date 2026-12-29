@@ -54,6 +54,11 @@ func StreamCopyTrim(ctx context.Context, in, out string, start, dur clip.Time) e
 	}
 	if err := proc.Wait(); err != nil {
 		_ = os.Remove(out)
+		// A canceled context kills ffmpeg; report the context error so callers
+		// can match it with errors.Is, matching Probe and the fused encode.
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return clip.Wrap("stream-copy trim "+out, ctxErr)
+		}
 		return clip.Wrap("stream-copy trim "+out, err)
 	}
 	return nil
@@ -132,6 +137,11 @@ func ConcatDemux(ctx context.Context, files []string, out string) error {
 	}
 	if err := proc.Wait(); err != nil {
 		_ = os.Remove(out)
+		// Prefer the context error on cancellation so errors.Is matches, as in
+		// StreamCopyTrim and Probe.
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return clip.Wrap("concat demux "+out, ctxErr)
+		}
 		return clip.Wrap("concat demux "+out, err)
 	}
 	return nil
