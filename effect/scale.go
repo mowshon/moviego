@@ -1,6 +1,8 @@
 package effect
 
 import (
+	"math"
+
 	"github.com/mowshon/moviego/v2/clip"
 	"github.com/mowshon/moviego/v2/imagex"
 	"github.com/mowshon/moviego/v2/keyframe"
@@ -35,10 +37,10 @@ func (s Scale) ApplyVideo(c video.VideoClip) (video.VideoClip, error) {
 }
 
 // scaleCenteredInto resamples src by factor and writes it centered in dst (same
-// dimensions as src), clearing the uncovered margin. A factor at or below zero
-// yields an empty (cleared) frame.
+// dimensions as src), clearing the uncovered margin. A factor at or below zero,
+// or a non-finite one, yields an empty (cleared) frame.
 func scaleCenteredInto(dst, src *clip.Frame, factor float64, pool *clip.FramePool) error {
-	if factor <= 0 {
+	if !(factor > 0) || math.IsInf(factor, 0) { // negated so NaN also clears
 		clear(dst.Pix)
 		return nil
 	}

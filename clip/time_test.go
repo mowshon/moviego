@@ -1,6 +1,7 @@
 package clip
 
 import (
+	"errors"
 	"testing"
 	"time"
 )
@@ -31,6 +32,17 @@ func TestParseTime(t *testing.T) {
 func TestParseTimeError(t *testing.T) {
 	if _, err := ParseTime("12:ab"); err == nil {
 		t.Error("ParseTime(\"12:ab\") expected error, got nil")
+	}
+}
+
+func TestParseTimeRejectsNonFinite(t *testing.T) {
+	for _, in := range []string{
+		"NaN", "Inf", "+Inf", "-Inf", "nan", "inf",
+		"1:NaN", "NaN:30", "1:Inf", "Inf:00:00", "NaN:NaN:NaN",
+	} {
+		if got, err := ParseTime(in); !errors.Is(err, errNonFinite) {
+			t.Errorf("ParseTime(%q) = (%v, %v), want errNonFinite", in, got, err)
+		}
 	}
 }
 

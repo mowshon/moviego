@@ -3,6 +3,7 @@ package effect_test
 import (
 	"context"
 	"errors"
+	"math"
 	"testing"
 	"time"
 
@@ -111,6 +112,41 @@ func TestScaleFactorOneIsIdentity(t *testing.T) {
 	for i, v := range rgb.Pix {
 		if v != 123 {
 			t.Fatalf("identity pix[%d] = %d, want 123", i, v)
+		}
+	}
+}
+
+func TestOpacityNonFiniteKeyframeIsTransparent(t *testing.T) {
+	for _, bad := range []float64{math.NaN(), math.Inf(1), math.Inf(-1)} {
+		src := &fakeVideo{size: clip.Size{W: 4, H: 4}, dur: time.Second, hasDur: true, fill: 100}
+		track := keyframe.New([]keyframe.Key{{At: 0, Val: bad}}, nil)
+		out, err := (effect.Opacity{Track: track}).ApplyVideo(src)
+		if err != nil {
+			t.Fatalf("Val=%v apply: %v", bad, err)
+		}
+		rgb, alpha := renderAlpha(t, out, 500*time.Millisecond)
+		if got := alpha.Pix[0]; got != 0 {
+			t.Errorf("Val=%v: alpha = %d, want 0 (fully transparent)", bad, got)
+		}
+		if got := rgb.Pix[0]; got != 100 {
+			t.Errorf("Val=%v: RGB altered = %d, want 100", bad, got)
+		}
+	}
+}
+
+func TestScaleNonFiniteKeyframeClearsFrame(t *testing.T) {
+	for _, bad := range []float64{math.NaN(), math.Inf(1), math.Inf(-1)} {
+		src := &fakeVideo{size: clip.Size{W: 8, H: 8}, dur: time.Second, hasDur: true, fill: 255}
+		track := keyframe.New([]keyframe.Key{{At: 0, Val: bad}}, nil)
+		out, err := (effect.Scale{Track: track}).ApplyVideo(src)
+		if err != nil {
+			t.Fatalf("Val=%v apply: %v", bad, err)
+		}
+		rgb, _ := renderAlpha(t, out, 0)
+		for i, v := range rgb.Pix {
+			if v != 0 {
+				t.Fatalf("Val=%v: pix[%d] = %d, want 0 (cleared frame)", bad, i, v)
+			}
 		}
 	}
 }
